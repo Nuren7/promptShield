@@ -1,82 +1,150 @@
+
 # PromptShield
 
-![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)
-![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi)
-![Runtime](https://img.shields.io/badge/Inference-ONNX%20Runtime-7B68EE)
+**A local-first prompt injection detection service built with DeBERTa-v3-small, ONNX Runtime, and FastAPI.**
 
-**A local-first prompt-injection guardrail for CPU deployments.** PromptShield classifies untrusted prompts before they reach an LLM, keeping prompt data on your infrastructure and avoiding external inference APIs. Its DeBERTa-v3-small classifier is exported to dynamically quantized ONNX for efficient CPU inference. Sub-15 ms is a target to verify on your hardware, not a universal latency guarantee.
+PromptShield classifies untrusted prompts before they reach an LLM. It uses a fine-tuned DeBERTa-v3-small model exported to dynamically quantized INT8 ONNX for efficient CPU inference. All inference runs locally, without external AI APIs.
 
-## Request flow
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Nuren7/promptShield/blob/main/promptShield.ipynb)
+
+## Tested Pipeline
+
+The complete training, evaluation, ONNX export, quantization, and benchmark pipeline was tested end-to-end in Google Colab on November 30, 2026 using [promptShield.ipynb](promptShield.ipynb).
+
+### Colab results
+
+Training used a CUDA GPU and ran for three epochs. The best checkpoint was saved after epoch 3:
+
+| Epoch | Training accuracy | Validation accuracy |
+|---|---:|---:|
+| 1 | 61.70% | 61.82% |
+| 2 | 64.91% | 78.18% |
+| 3 | 92.66% | 90.91% |
+
+Held-out test evaluation used a probability threshold of `0.50`:
+
+| Metric | Result |
+|---|---:|
+| Accuracy | 89.09% |
+| Precision | 100.00% |
+| Recall | 70.00% |
+| F1 | 82.35% |
+
+The held-out confusion matrix was 35 safe prompts correctly classified as safe, 14 injections correctly classified as injection, and 6 injections missed as safe. There were no false positives.
+
+![PromptShield confusion matrix](assets/confusion_matrix.png)
+
+### CPU benchmark
+
+The export benchmark ran 100 timed iterations after warm-up using an ONNX Runtime CPU session:
+
+| Backend | Precision | Model Size | Latency |
+|---|---|---:|---:|
+| PyTorch | FP32 | 541.30 MB | 463.170 ms |
+| ONNX Runtime | Dynamic INT8 | 157.47 MB | 292.286 ms |
+
+Dynamic INT8 quantization reduced the exported model weight size by approximately 71% and measured approximately 37% lower average latency in the tested Colab CPU run. Results vary by runtime hardware and configuration.
+
+![Threshold trade-offs](assets/threshold_tuning.png)
+
+> The `0.50` threshold is used for held-out classification metrics. The API default blocking threshold is configurable and currently `0.85`.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    U[User / application] -->|Prompt| G[PromptShield /guard]
-    G --> C[Local tokenizer + INT8 ONNX classifier]
-    C --> R{Risk routing}
-    R -->|ALLOW| L[Downstream LLM]
-    R -->|FLAG| H[Review / policy handler]
-    R -->|BLOCK| X[Reject request]
-    L --> U
+    A[Incoming Prompt] --> B[FastAPI]
+    B --> C[Tokenizer]
+    C --> D[INT8 ONNX Classifier]
+    D --> E{Risk Score}
+    E -->|Low| F[ALLOW]
+    E -->|Medium| G[FLAG]
+    E -->|High| H[BLOCK]
 ```
 
-PromptShield returns a decision; the calling application remains responsible for enforcing it and should only forward `ALLOW` requests to a downstream model.
+The API returns a risk decision. The calling application is responsible for enforcing the result before forwarding prompts to an LLM.
 
 ## Features
 
-- Local classification with no external inference API calls.
-- Explicit PyTorch training and validation loop, plus stratified train/validation/test data splits.
-- Held-out evaluation, confusion matrix, and threshold trade-off visualization.
-- ONNX INT8 dynamic quantization and a repeatable CPU benchmark.
-- FastAPI request validation and three-tier `ALLOW` / `FLAG` / `BLOCK` routing.
-- Container image does not bundle model weights; mount the generated artifact at runtime.
+- Local prompt injection classification.
+- DeBERTa-v3-small fine-tuning with PyTorch.
+- Stratified train, validation, and test splits.
+- Held-out evaluation and threshold analysis.
+- Dynamic INT8 quantization with ONNX Runtime.
+- CPU inference benchmarking.
+- FastAPI endpoint with `ALLOW`, `FLAG`, and `BLOCK` routing.
+- Docker support with externally mounted model artifacts.
 
-## Quickstart
+## Tech Stack
 
-Requires Python 3.11. Training downloads the dataset and pretrained tokenizer/model from Hugging Face; inference after export runs locally. The first run therefore needs network access, while serving does not.
+| Component | Technology |
+|---|---|
+| Language | Python 3.11 |
+| Model | DeBERTa-v3-small |
+| Training | PyTorch, Hugging Face Transformers |
+| Inference | ONNX Runtime, INT8 |
+| API | FastAPI |
+| Testing | Pytest |
+| Deployment | Docker |
 
-### 1. Install
+## Getting Started
+
+### 1. Install dependencies
 
 ```bash
 python -m venv .venv
-# Linux/macOS:
+
+# Linux/macOS
 source .venv/bin/activate
-# Windows PowerShell:
-# .venv\Scripts\Activate.ps1
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 ```
 
-For GPU training, install the PyTorch build suitable for your CUDA version before installing the remaining requirements.
+### 2. Run the pipeline locally
 
-### 2. Train
+The same pipeline is provided in [promptShield.ipynb](promptShield.ipynb). It can be run in Google Colab or as local Python modules:
+
+```bash
+python -m src.train
+python -m src.evaluate
+python -m src.export_onnx
+```
+
+### 3. Train the model
 
 ```bash
 python -m src.train
 ```
 
-The default dataset is `deepset/prompt-injections`; configure `PROMPTSHIELD_DATASET` to use another compatible Hugging Face dataset. Training writes the best validation-loss checkpoint and tokenizer to `artifacts/model/`.
+Uses `deepset/prompt-injections` by default. The best validation checkpoint and tokenizer are saved to `artifacts/model/`.
 
-### 3. Evaluate
+### 4. Evaluate
 
 ```bash
 python -m src.evaluate
 ```
 
-Evaluation runs against the held-out split and writes `assets/confusion_matrix.png` and `assets/threshold_tuning.png`. The chart marks 0.85 as an example higher-precision operating point. Select a production threshold using validation data and your own false-positive/false-negative costs; the held-out test set should remain for final reporting.
+Generates a confusion matrix and threshold analysis under `assets/`.
 
-### 4. Export and benchmark
+### 5. Export to ONNX
 
 ```bash
 python -m src.export_onnx
 ```
 
-This writes `model.onnx`, `model_int8.onnx`, and tokenizer files to `artifacts/onnx/`. It compares the PyTorch FP32 checkpoint with quantized ONNX on CPU and reports artifact size and average latency. Results vary with CPU, thread settings, prompt length, and runtime version.
+Exports the model to ONNX, applies dynamic INT8 quantization, and benchmarks CPU inference against the PyTorch checkpoint.
 
-### 5. Run the API
+### 6. Start the API
 
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+Example request:
 
 ```bash
 curl -X POST http://localhost:8000/guard \
@@ -95,21 +163,40 @@ Example response:
 }
 ```
 
-The numbers above are illustrative. `GET /health` reports whether the configured ONNX model loaded. The API requires the exported tokenizer and `model_int8.onnx` under `artifacts/onnx/` (or the configured model directory). It fails startup explicitly if artifacts are missing.
+*Example values are illustrative, not measured benchmark results.*
 
-### 6. Docker
+Health check: `GET /health`
 
-Build after generating `artifacts/onnx/`:
+Interactive API documentation is available at `http://localhost:8000/docs`.
+
+## Risk Routing
+
+| Risk score | Decision |
+|---|---|
+| Below 0.30 | `ALLOW` |
+| 0.30 to threshold | `FLAG` |
+| At or above threshold | `BLOCK` |
+
+The default blocking threshold is `0.85`. Thresholds should be tuned against validation data based on the application's false-positive and false-negative requirements.
+
+## Docker
+
+The container runtime requires the ONNX artifacts and tokenizer files to be mounted. Build the image after exporting the ONNX model:
 
 ```bash
 docker build -t promptshield:local .
+```
+
+Run with model artifacts mounted read-only:
+
+```bash
 docker run --rm -p 8000:8000 \
   -v "$PWD/artifacts/onnx:/models:ro" \
   -e PROMPTSHIELD_ONNX_DIR=/models \
   promptshield:local
 ```
 
-PowerShell equivalent for the volume mount:
+PowerShell users can mount the absolute Windows path:
 
 ```powershell
 docker run --rm -p 8000:8000 `
@@ -118,51 +205,45 @@ docker run --rm -p 8000:8000 `
   promptshield:local
 ```
 
-The final image contains only the API and runtime dependencies. Keep model artifacts in a controlled, read-only mount rather than baking them into the image.
+The container does not include model weights. They must be generated and mounted separately.
 
-### Tests
+## Tests
 
 ```bash
 pytest
 ```
 
-Tests use a deterministic fake classifier, so they do not need downloaded model files. To run the application against real inference, first train and export the model.
+Tests use a deterministic mock classifier and do not require downloaded model artifacts.
 
-## Benchmark results
+## Benchmarking
 
-Fill in this table with the output from `python -m src.export_onnx` and `python -m src.evaluate` on the target hardware. Do not treat illustrative targets as measured results.
+The notebook includes the tested benchmark above. To benchmark the same pipeline on your machine, run:
 
-| Backend | Precision | Model size (MB) | Average latency (ms/request) | Test F1 |
-|---|---:|---:|---:|---:|
-| PyTorch | FP32 | — | — | — |
-| ONNX Runtime | Dynamic INT8 | — | — | — |
+```bash
+python -m src.export_onnx
+```
 
-## Design decisions & trade-offs
-
-### DeBERTa-v3-small
-
-DeBERTa-v3-small offers a compact, task-fine-tunable encoder with contextual attention mechanisms suited to short text classification. It is substantially more practical for CPU serving than a generative LLM and generally stronger for this task than using hand-written keyword rules alone. It is still a learned classifier: dataset coverage, drift, obfuscation, and novel attacks can reduce performance. It does not replace authorization, output validation, or defense-in-depth controls.
-
-### Threshold and three-tier routing
-
-The default `0.85` block threshold is a conservative starting point, not a universal optimum. The API routes probabilities below `0.30` to `ALLOW`, probabilities from `0.30` up to the configured threshold to `FLAG`, and probabilities at or above the threshold to `BLOCK`. This review tier avoids treating every uncertain prompt as malicious and can help limit false positives in enterprise flows. Tune thresholds on representative validation traffic and measure both false-positive and false-negative costs. The caller must enforce `FLAG` and `BLOCK` appropriately.
-
-### ONNX dynamic INT8
-
-ONNX Runtime provides a portable CPU inference path without requiring PyTorch in the serving image. Dynamic INT8 quantization reduces model storage and can improve CPU throughput without a calibration dataset. Quantization can alter model quality and speed depends on hardware; compare accuracy/F1 and latency after export before deployment.
+The benchmark uses 100 iterations after warm-up and reports average CPU latency. Re-run it on target hardware before production sizing.
 
 ## Configuration
 
-Configuration is available through environment variables: `PROMPTSHIELD_DATASET`, `PROMPTSHIELD_MODEL_NAME`, `PROMPTSHIELD_MODEL_DIR`, `PROMPTSHIELD_ONNX_DIR`, `PROMPTSHIELD_THRESHOLD`, `PROMPTSHIELD_MAX_LENGTH`, `PROMPTSHIELD_BATCH_SIZE`, `PROMPTSHIELD_EPOCHS`, and `PROMPTSHIELD_SEED`. Defaults and paths are defined in `src/config.py`.
+Configuration is managed through environment variables, including:
 
-## Security notes
+- `PROMPTSHIELD_MODEL_NAME`
+- `PROMPTSHIELD_MODEL_DIR`
+- `PROMPTSHIELD_ONNX_DIR`
+- `PROMPTSHIELD_THRESHOLD`
+- `PROMPTSHIELD_MAX_LENGTH`
+- `PROMPTSHIELD_BATCH_SIZE`
+- `PROMPTSHIELD_EPOCHS`
+- `PROMPTSHIELD_SEED`
 
-- Treat classifier output as one signal, not as a security boundary by itself.
-- Do not log prompt contents in production unless your privacy policy explicitly permits it.
-- Put authentication, request-size limits, rate limiting, and transport security at the deployment boundary.
-- A `FLAG` is not an implicit allow; make the downstream policy explicit.
-- This project is not a guarantee against prompt injection or jailbreaks.
+See `src/config.py` for defaults and additional options.
 
-## Upstream terms
+## Security Considerations
 
-Choose and add a project license before redistribution. Check the upstream dataset and pretrained-model licenses and terms before reuse or commercial deployment.
+- Treat classifier predictions as one layer of defense, not a security boundary.
+- Do not forward `FLAG` or `BLOCK` requests without an explicit application policy.
+- Avoid logging sensitive prompt contents.
+- Enforce authentication, rate limiting, and request-size limits at the API boundary.
+- Review upstream model and dataset licenses before redistribution or commercial use.

@@ -1,18 +1,43 @@
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
 .Python
+
+# Virtual environments
 .venv/
 venv/
 env/
 .env
+.env.*
+!.env.example
+
+# Testing & linters
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Jupyter / Google Colab
+.ipynb_checkpoints/
+*.ipynb
+
+# Model artifacts & weights
 artifacts/
-assets/*.png
-!assets/.gitkeep
 *.onnx
+*.onnx.data
 *.pt
 *.pth
 *.safetensors
+*.bin
+
+# Evaluation assets
+assets/*.png
+!assets/.gitkeep
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+*.zip

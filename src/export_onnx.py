@@ -75,6 +75,7 @@ def export_and_benchmark(iterations: int = 100) -> None:
         },
         opset_version=17,
         do_constant_folding=True,
+        dynamo=False,
     )
 
     int8_path = settings.onnx_dir / "model_int8.onnx"
